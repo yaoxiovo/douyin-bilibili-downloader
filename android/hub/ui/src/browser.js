@@ -11,7 +11,7 @@ createApp({
     window.addEventListener('hub-browser-address', update)
     update()
     const button = (label, description, method) =>
-      h(Button, { label, 'aria-label': description, variant: 'ghost', appear: false, onClick: () => request(method).catch(() => {}) })
+      h(Button, { class: 'browser-btn', label, 'aria-label': description, variant: 'ghost', appear: false, onClick: () => request(method).catch(() => {}) })
     return () => h('header', { class: 'browser-toolbar' }, [
       button('‹', '返回网页', 'back'),
       h('strong', host.value),

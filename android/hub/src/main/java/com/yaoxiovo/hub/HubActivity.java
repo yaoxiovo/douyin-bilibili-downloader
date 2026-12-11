@@ -242,7 +242,7 @@ public final class HubActivity extends Activity {
         String provider = CustomTabsClient.getPackageName(this, packages);
         if (provider == null) throw new ActivityNotFoundException("当前设备没有支持安全标签页的浏览器");
         CustomTabsIntent tab = new CustomTabsIntent.Builder()
-            .setDefaultColorSchemeParams(new CustomTabColorSchemeParams.Builder().setToolbarColor(0xfffffbf1).build())
+            .setDefaultColorSchemeParams(new CustomTabColorSchemeParams.Builder().setToolbarColor(0xff182235).build())
             .setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).build();
         tab.intent.setPackage(provider);
         tab.launchUrl(this, url);

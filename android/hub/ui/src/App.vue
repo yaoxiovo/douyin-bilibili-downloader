@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Button, Card, Tabs, Input, Select, Alert, Dialog, Image as FxImage, Statistic, Empty, Skeleton } from 'fuxsto-design-pro'
+import { Button, Tabs, Input, Select, Alert, Dialog, Image as FxImage, Empty, Skeleton } from 'fuxsto-design-pro'
 import { request } from './bridge.js'
 
 const tabs = [{label:'首页',value:'home'}, {label:'工作台',value:'work'}, {label:'消息',value:'messages'}, {label:'我的',value:'account'}]
@@ -38,6 +38,7 @@ const service = (operation, data = {}) => request('api', { operation, data })
 const feed = resource => request('public', { resource })
 const errorText = issue => issue?.message || '暂时无法读取'
 const statusOf = item => ({ available:'访问正常', slow:'响应较慢', unavailable:'访问异常' })[item?.status] || '暂无数据'
+const statusPill = status => ({ available:'pill-ok', slow:'pill-warning', unavailable:'pill-locked' })[status] || 'pill-muted'
 const sourceStatus = item => ({ 'not-configured':'服务端尚未配置数据源', 'no-data':'当前没有报表' })[item?.status] || '暂时无法读取'
 const host = url => { try { return new URL(url).host } catch { return url || '' } }
 const localized = value => typeof value === 'number' ? new Intl.NumberFormat('zh-CN').format(value) : '—'
@@ -50,6 +51,23 @@ const dateRange = item => `${date(item?.startAt)} 至 ${date(item?.endAt)}`
 const projectChecks = check => [check.name, check.http ? 'HTTP ' + check.http : check.error,
   check.latency == null ? '' : check.latency + ' ms', check.expiresAt ? '证书到期 ' + date(check.expiresAt) : ''].filter(Boolean).join(' · ')
 const runState = run => ({ success:'通过', failure:'失败', queued:'排队中', in_progress:'构建中', cancelled:'已取消', completed:'已结束' })[run?.conclusion || run?.status] || '未知'
+const runPill = run => {
+  const state = run?.conclusion || run?.status
+  if (state === 'success') return 'pill-ok'
+  if (state === 'failure') return 'pill-locked'
+  if (state === 'queued' || state === 'in_progress') return 'pill-active'
+  return 'pill-muted'
+}
+const recordPill = status => String(status).toLowerCase() === 'disable' ? 'pill-warning' : 'pill-ok'
+const statusSummary = computed(() => {
+  const items = view.value.status?.items || []
+  const checks = items.flatMap(item => item.checks || [])
+  return {
+    projects: items.length,
+    total: checks.length,
+    healthy: checks.filter(check => check.status === 'available').length,
+  }
+})
 const umami = computed(() => view.value.analytics?.umami)
 const bing = computed(() => view.value.analytics?.bing)
 const bingOptions = computed(() => (bing.value?.sites || []).map(item => ({ label:item.name, value:item.name })))
@@ -308,179 +326,580 @@ window.addEventListener('hub-session-expired', async () => {
 
 <template>
   <header class="header">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">Yx</span>Yaoxi Hub</div>
-    <Button label="yaoxi.wiki ↗" variant="ghost" @click="open('https://yaoxi.wiki')" />
+    <div class="brand"><span class="brand-mark" aria-hidden="true">YX</span>Yaoxi Hub</div>
+    <Button class="topbar-btn" label="yaoxi.wiki ↗" variant="ghost" @click="open('https://yaoxi.wiki')" />
   </header>
+
   <main class="content">
-    <Button v-if="titles[name]" class="pager" label="← 返回" variant="ghost" @click="back" />
-    <h1 v-if="name !== 'home'">{{ titles[name] || ({ work:'工作台', messages:'消息', account:'账号统一中心' })[name] }}</h1>
+    <div v-if="titles[name] || name !== 'home'" class="page-head">
+      <div class="row">
+        <Button v-if="titles[name]" class="pager" label="← 返回" variant="outline" @click="back" />
+        <h1 v-if="name !== 'home'">{{ titles[name] || ({ work:'工作台', messages:'消息', account:'账号统一中心' })[name] }}</h1>
+      </div>
+    </div>
+
     <Alert v-if="toast" :description="toast" closable @close="toast = ''" />
     <Alert v-if="error" type="error" :description="error"><Button label="重试" variant="outline" @click="load" /></Alert>
     <Skeleton v-if="loading && name !== 'home' && !view.items" />
 
     <template v-if="name === 'home'">
-      <Card class="hero" padding="lg" :border="true">
-        <span class="tape">Yaoxi 的手账</span><h1>所有项目，一个入口</h1><p>站点、项目与云服务</p>
-        <Button label="打开工作台 →" @click="enter('work', null, true)" />
-      </Card>
-      <h2>站点直达</h2>
-      <div class="grid"><Card v-for="[label,url] in sites" :key="url" class="tile" :title="label" :description="host(url)" interactive @click="open(url)" /></div>
-      <h2>壁纸精选</h2>
-      <div v-if="view.gallery?.items?.length" class="photos">
-        <Card v-for="item in view.gallery.items" :key="item.url" padding="none" interactive @click="open(item.url)">
-          <div class="photo-frame"><FxImage :src="item.image" :alt="item.title?.startsWith('file_') ? '壁纸预览' : item.title" width="100%" height="100%" fit="cover" /></div>
-        </Card>
+      <section class="panel console-hero">
+        <div class="panel-body">
+          <div class="console-hero-top">
+            <div class="stack" style="gap:4px">
+              <h1>Yaoxi Hub 控制台</h1>
+              <p class="muted">站点监控、项目构建、流量数据与云服务统一入口</p>
+            </div>
+            <span class="pill" :class="signedIn ? 'pill-ok' : 'pill-muted'">
+              {{ signedIn ? '已登录 · ' + account.account : '未登录' }}
+            </span>
+          </div>
+          <div class="row">
+            <Button label="打开工作台 →" @click="enter('work', null, true)" />
+            <Button v-if="!signedIn" label="账号登录" variant="outline" @click="enter('account', null, true)" />
+          </div>
+        </div>
+      </section>
+
+      <div class="kpi-grid">
+        <button type="button" class="kpi" @click="enter('status')">
+          <span class="kpi-label">站点监控</span>
+          <strong>{{ view.status ? statusSummary.healthy + ' / ' + statusSummary.total : '—' }}</strong>
+          <span class="kpi-sub">{{ view.status ? statusSummary.projects + ' 个项目' : view.statusError || '正在探测…' }}</span>
+        </button>
+        <button type="button" class="kpi" @click="report()">
+          <span class="kpi-label">Umami 7 天浏览</span>
+          <strong>{{ umami?.status === 'available' ? localized(umami.pageviews) : '—' }}</strong>
+          <span class="kpi-sub">{{ umami?.status === 'available' ? '访客 ' + localized(umami.visitors) : signedIn ? view.analyticsError || (umami ? sourceStatus(umami) : '读取中') : '登录后查看' }}</span>
+        </button>
+        <button type="button" class="kpi" @click="report()">
+          <span class="kpi-label">Bing 7 天点击</span>
+          <strong>{{ bing?.sites?.[0]?.periods ? localized(bing.sites[0].periods['7d'].clicks) : '—' }}</strong>
+          <span class="kpi-sub">{{ bing?.sites?.[0]?.periods ? date(bing.sites[0].periods['7d'].endAt) : signedIn ? view.analyticsError || (bing ? sourceStatus(bing) : '读取中') : '登录后查看' }}</span>
+        </button>
+        <button type="button" class="kpi" @click="enter('work', null, true)">
+          <span class="kpi-label">云服务管理</span>
+          <strong>2 项</strong>
+          <span class="kpi-sub">DNSPod · EdgeOne</span>
+        </button>
       </div>
-      <Skeleton v-else-if="loading && !view.galleryError" />
-      <Alert v-else :description="view.galleryError || '暂无公开壁纸'" />
-      <h2>站点监控</h2>
-      <Card title="站点状态" :description="view.status ? view.status.items.length + ' 个项目' : view.statusError || '正在读取探测结果…'" interactive @click="enter('status')" />
-      <h2>数据概览</h2>
-      <div class="grid">
-        <Card class="tile" title="Umami" :description="umami?.status === 'available' ? '近 7 天浏览 ' + localized(umami.pageviews) : signedIn ? view.analyticsError || (umami ? sourceStatus(umami) : '正在读取') : '登录后查看'" interactive @click="report()" />
-        <Card class="tile" title="Bing" :description="bing?.sites?.[0]?.periods ? '点击 ' + localized(bing.sites[0].periods['7d'].clicks) + ' · ' + date(bing.sites[0].periods['7d'].endAt) : signedIn ? view.analyticsError || (bing ? sourceStatus(bing) : '正在读取') : '登录后查看'" interactive @click="report()" />
-      </div>
-      <h2>快捷管理</h2><div class="grid"><Card v-for="[label,detail,page] in cloud" :key="page" :title="label" :description="detail" interactive @click="enter(page)" /></div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>站点直达</h2>
+          <span class="count">{{ sites.length }} 个站点</span>
+        </div>
+        <div class="panel-body">
+          <div class="tile-grid">
+            <button v-for="[label,url] in sites" :key="url" type="button" class="tile-btn" @click="open(url)">
+              <strong>{{ label }}</strong>
+              <span class="mono">{{ host(url) }}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>快捷管理</h2>
+          <span class="pill pill-active">腾讯云</span>
+        </div>
+        <div class="panel-body">
+          <div class="tile-grid">
+            <button v-for="[label,detail,page] in cloud" :key="page" type="button" class="tile-btn" @click="enter(page)">
+              <strong>{{ label }}</strong>
+              <span>{{ detail }}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>壁纸精选</h2>
+          <span v-if="view.gallery?.items?.length" class="count">{{ view.gallery.items.length }} 张</span>
+        </div>
+        <div class="panel-body">
+          <div v-if="view.gallery?.items?.length" class="photos">
+            <button v-for="item in view.gallery.items" :key="item.url" type="button" class="photo-tile" @click="open(item.url)">
+              <div class="photo-frame"><FxImage :src="item.image" :alt="item.title?.startsWith('file_') ? '壁纸预览' : item.title" width="100%" height="100%" fit="cover" /></div>
+            </button>
+          </div>
+          <Skeleton v-else-if="loading && !view.galleryError" />
+          <Alert v-else :description="view.galleryError || '暂无公开壁纸'" />
+        </div>
+      </section>
     </template>
 
     <template v-else-if="name === 'work'">
-      <div class="grid">
-        <Card title="项目详情" description="站点与发布" interactive @click="enter('projects')" />
-        <Card title="博客运营" description="草稿、发布与审核" interactive @click="enter('blog')" />
-        <Card v-for="[label,detail,page] in cloud" :key="page" :title="label" :description="detail" interactive @click="enter(page)" />
-      </div>
-      <h2>GitHub 仓库</h2><Input v-model="query" placeholder="搜索仓库名称" aria-label="搜索仓库名称" clearable />
-      <p v-if="view.repositories" class="muted">{{ visibleRepos.length }} 个仓库</p>
-      <Card v-for="item in visibleRepos" :key="item.name" :title="item.name" :description="item.private ? 'GitHub · 私有' : 'GitHub'" interactive @click="open(item.url)" />
+      <section class="panel">
+        <div class="panel-head"><h2>运维与运营</h2></div>
+        <div class="panel-body">
+          <div class="tile-grid">
+            <button type="button" class="tile-btn" @click="enter('projects')">
+              <strong>项目详情</strong><span>站点与发布</span>
+            </button>
+            <button type="button" class="tile-btn" @click="enter('blog')">
+              <strong>博客运营</strong><span>草稿、发布与审核</span>
+            </button>
+            <button v-for="[label,detail,page] in cloud" :key="page" type="button" class="tile-btn" @click="enter(page)">
+              <strong>{{ label }}</strong><span>{{ detail }}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>GitHub 仓库</h2>
+          <span v-if="view.repositories" class="count">{{ visibleRepos.length }} 个仓库</span>
+        </div>
+        <div class="panel-body">
+          <Input v-model="query" placeholder="搜索仓库名称" aria-label="搜索仓库名称" clearable />
+          <div v-if="visibleRepos.length" class="list-stack">
+            <button v-for="item in visibleRepos" :key="item.name" type="button" class="list-row list-row--interactive" @click="open(item.url)">
+              <div class="list-row-head">
+                <span class="list-row-title mono">{{ item.name }}</span>
+                <span class="pill" :class="item.private ? 'pill-active' : 'pill-muted'">{{ item.private ? '私有' : '公开' }}</span>
+              </div>
+              <span class="muted mono">{{ host(item.url) }}</span>
+            </button>
+          </div>
+          <Empty v-else-if="view.repositories" description="没有匹配的仓库" />
+        </div>
+      </section>
     </template>
 
     <template v-else-if="name === 'messages'">
-      <Card v-for="item in view.items || []" :key="item.title + item.time" class="tile"
-        :title="item.title" :description="[item.detail, date(item.time)].filter(Boolean).join(' · ')"
-        :interactive="Boolean(item.url || item.projectId)" @click="item.url ? open(item.url) : item.projectId && enter('project', item.projectId)" />
-      <Empty v-if="view.items && !view.items.length" description="暂无站点、构建或云操作提醒" />
+      <section class="panel">
+        <div class="panel-head">
+          <h2>站点、构建与云操作日志</h2>
+          <span v-if="view.items" class="count">{{ view.items.length }} 条</span>
+        </div>
+        <div class="panel-body">
+          <div v-if="view.items?.length" class="list-stack">
+            <div v-for="item in view.items" :key="item.title + item.time"
+              class="log-item" :class="{ 'list-row--interactive': Boolean(item.url || item.projectId) }"
+              @click="item.url ? open(item.url) : item.projectId && enter('project', item.projectId)">
+              <div class="list-row-head">
+                <span class="list-row-title">{{ item.title }}</span>
+                <span class="muted mono">{{ date(item.time) }}</span>
+              </div>
+              <p v-if="item.detail" class="muted">{{ item.detail }}</p>
+            </div>
+          </div>
+          <Empty v-else-if="view.items" description="暂无站点、构建或云操作提醒" />
+        </div>
+      </section>
     </template>
 
     <template v-else-if="name === 'account'">
-      <Card :title="account.account || '统一账号'" :description="signedIn ? '已登录' : '使用系统安全标签页登录'">
-        <div class="row">
-          <Button v-if="signedIn" label="退出登录" variant="outline" @click="logout" />
-          <Button v-else label="登录" @click="login" />
-          <Button v-if="account.pending" label="检查登录结果" variant="outline" @click="poll(1)" />
+      <section class="panel">
+        <div class="panel-head">
+          <h2>统一账号</h2>
+          <span class="pill" :class="signedIn ? 'pill-ok' : 'pill-muted'">{{ signedIn ? '已登录' : '未登录' }}</span>
         </div>
-      </Card>
-      <Card title="Hub API 地址" :description="account.origin" interactive @click="originDialog" />
-      <Card v-if="signedIn" title="服务授权" :description="'腾讯云 · ' + (view.tencentConfigured ? '已配置' : '未配置') + '\nGitHub · ' + (view.githubPrivateConfigured ? '已授权私有仓库' : '公开仓库')" />
+        <div class="panel-body">
+          <div class="kv-row">
+            <span class="kv-key">当前账号</span>
+            <span class="kv-val mono">{{ account.account || '使用系统安全标签页登录' }}</span>
+          </div>
+          <div class="row">
+            <Button v-if="signedIn" label="退出登录" variant="outline" @click="logout" />
+            <Button v-else label="登录" @click="login" />
+            <Button v-if="account.pending" label="检查登录结果" variant="outline" @click="poll(1)" />
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>服务配置与授权</h2>
+          <Button label="修改 API" variant="outline" @click="originDialog" />
+        </div>
+        <div class="panel-body">
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">Hub API 地址</span>
+              <span class="kv-val mono">{{ account.origin || '未配置' }}</span>
+            </div>
+            <template v-if="signedIn">
+              <div class="kv-row">
+                <span class="kv-key">腾讯云</span>
+                <span class="pill" :class="view.tencentConfigured ? 'pill-ok' : 'pill-warning'">
+                  {{ view.tencentConfigured ? '已配置' : '未配置' }}
+                </span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">GitHub</span>
+                <span class="pill" :class="view.githubPrivateConfigured ? 'pill-ok' : 'pill-muted'">
+                  {{ view.githubPrivateConfigured ? '已授权私有仓库' : '公开仓库' }}
+                </span>
+              </div>
+            </template>
+          </div>
+        </div>
+      </section>
     </template>
 
     <template v-else-if="name === 'status'">
-      <Card v-for="item in view.items || []" :key="item.id" :title="item.name" interactive @click="enter('project',item.id)">
-        <p v-for="check in item.checks" :key="check.url" class="aside">{{ statusOf(check) }} · {{ projectChecks(check) }}</p>
-      </Card>
+      <section v-for="item in view.items || []" :key="item.id" class="panel">
+        <div class="panel-head">
+          <h2>{{ item.name }}</h2>
+          <Button label="详情 →" variant="outline" @click="enter('project', item.id)" />
+        </div>
+        <div class="panel-body">
+          <div class="list-stack">
+            <div v-for="check in item.checks" :key="check.url" class="list-row">
+              <div class="list-row-head">
+                <span class="list-row-title">{{ check.name }}</span>
+                <span class="pill" :class="statusPill(check.status)">{{ statusOf(check) }}</span>
+              </div>
+              <span class="muted mono">{{ projectChecks(check) }}</span>
+            </div>
+          </div>
+        </div>
+      </section>
     </template>
 
     <template v-else-if="name === 'analytics'">
-      <div class="row"><Button label="Umami 大盘 ↗" variant="outline" @click="open('https://umami.yaoxi.wiki')" /><Button label="Bing 大盘 ↗" variant="outline" @click="open('https://bing.yaoxi.wiki')" /></div>
+      <div class="row">
+        <Button label="Umami 大盘 ↗" variant="outline" @click="open('https://umami.yaoxi.wiki')" />
+        <Button label="Bing 大盘 ↗" variant="outline" @click="open('https://bing.yaoxi.wiki')" />
+      </div>
       <template v-if="signedIn">
         <Alert v-if="view.analyticsError" type="error" :description="view.analyticsError" />
-        <Card v-if="umami" title="Umami · 博客访问" :description="umami.status === 'available' ? dateRange(umami) : sourceStatus(umami)">
-          <template v-if="umami.status === 'available'">
-            <div class="grid"><Statistic title="页面浏览" :value="localized(umami.pageviews)" /><Statistic title="访客" :value="localized(umami.visitors)" /><Statistic title="会话" :value="localized(umami.visits)" /></div>
+        <section v-if="umami" class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Umami · 博客访问</h2>
+              <p class="panel-sub">{{ umami.status === 'available' ? dateRange(umami) : sourceStatus(umami) }}</p>
+            </div>
+            <span class="pill" :class="umami.status === 'available' ? 'pill-ok' : 'pill-muted'">
+              {{ umami.status === 'available' ? '可用' : '不可用' }}
+            </span>
+          </div>
+          <div v-if="umami.status === 'available'" class="panel-body">
+            <div class="kpi-grid">
+              <div class="kpi kpi--static"><span class="kpi-label">页面浏览</span><strong>{{ localized(umami.pageviews) }}</strong></div>
+              <div class="kpi kpi--static"><span class="kpi-label">访客</span><strong>{{ localized(umami.visitors) }}</strong></div>
+              <div class="kpi kpi--static"><span class="kpi-label">会话</span><strong>{{ localized(umami.visits) }}</strong></div>
+            </div>
             <h3>每日浏览量</h3>
             <svg v-if="umami.trend?.length" class="trend" viewBox="0 0 300 60" preserveAspectRatio="none" role="img" aria-label="Umami 每日浏览趋势"><polyline :points="points(umami.trend)" /></svg>
             <p v-else class="muted">{{ umami.trend ? '暂无报表' : '暂时无法读取趋势' }}</p>
-            <h3>热门页面</h3><p v-for="item in umami.topPages || []" :key="item.name" class="aside">{{ item.name }} · {{ localized(item.value) }}</p>
-            <p v-if="!umami.topPages?.length" class="muted">{{ umami.topPages ? '暂无排行' : '暂时无法读取排行' }}</p>
-          </template>
-        </Card>
-        <Card v-if="bing" title="Bing · 搜索表现" :description="bing.status === 'available' ? dateRange(bingStats) : sourceStatus(bing)">
-          <template v-if="bing.status === 'available'">
+            <h3>热门页面</h3>
+            <div v-if="umami.topPages?.length" class="kv-list">
+              <div v-for="item in umami.topPages" :key="item.name" class="kv-row">
+                <span class="kv-key mono">{{ item.name }}</span>
+                <span class="kv-val mono">{{ localized(item.value) }}</span>
+              </div>
+            </div>
+            <p v-else class="muted">{{ umami.topPages ? '暂无排行' : '暂时无法读取排行' }}</p>
+          </div>
+        </section>
+
+        <section v-if="bing" class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Bing · 搜索表现</h2>
+              <p class="panel-sub">{{ bing.status === 'available' ? dateRange(bingStats) : sourceStatus(bing) }}</p>
+            </div>
+            <span class="pill" :class="bing.status === 'available' ? 'pill-ok' : 'pill-muted'">
+              {{ bing.status === 'available' ? '可用' : '不可用' }}
+            </span>
+          </div>
+          <div v-if="bing.status === 'available'" class="panel-body">
             <div class="row">
               <Select v-model="bingSite" :options="bingOptions" placeholder="选择站点" />
               <Select v-model="period" :options="[{label:'7 天',value:'7d'},{label:'28 天',value:'28d'}]" />
             </div>
             <template v-if="bingStats">
-              <div class="grid"><Statistic title="点击" :value="localized(bingStats.clicks)" /><Statistic title="展示" :value="localized(bingStats.impressions)" /><Statistic title="点击率" :value="bingStats.ctr == null ? '—' : bingStats.ctr.toFixed(2) + '%'" /></div>
-              <h3>每日点击量</h3><svg v-if="bingStats.trend?.length" class="trend" viewBox="0 0 300 60" preserveAspectRatio="none" role="img" aria-label="Bing 每日点击趋势"><polyline :points="points(bingStats.trend)" /></svg>
-              <h3>热门搜索词</h3><p v-for="item in bingStats.topQueries || []" :key="item.name" class="aside">{{ item.name }} · {{ localized(item.value) }} 次点击</p>
-              <p v-if="!bingStats.topQueries?.length" class="muted">{{ bingStats.topQueries ? '暂无排行' : '暂时无法读取排行' }}</p>
+              <div class="kpi-grid">
+                <div class="kpi kpi--static"><span class="kpi-label">点击</span><strong>{{ localized(bingStats.clicks) }}</strong></div>
+                <div class="kpi kpi--static"><span class="kpi-label">展示</span><strong>{{ localized(bingStats.impressions) }}</strong></div>
+                <div class="kpi kpi--static"><span class="kpi-label">点击率</span><strong>{{ bingStats.ctr == null ? '—' : bingStats.ctr.toFixed(2) + '%' }}</strong></div>
+              </div>
+              <h3>每日点击量</h3>
+              <svg v-if="bingStats.trend?.length" class="trend" viewBox="0 0 300 60" preserveAspectRatio="none" role="img" aria-label="Bing 每日点击趋势"><polyline :points="points(bingStats.trend)" /></svg>
+              <h3>热门搜索词</h3>
+              <div v-if="bingStats.topQueries?.length" class="kv-list">
+                <div v-for="item in bingStats.topQueries" :key="item.name" class="kv-row">
+                  <span class="kv-key">{{ item.name }}</span>
+                  <span class="kv-val mono">{{ localized(item.value) }} 次点击</span>
+                </div>
+              </div>
+              <p v-else class="muted">{{ bingStats.topQueries ? '暂无排行' : '暂时无法读取排行' }}</p>
             </template>
             <p v-else class="muted">{{ sourceStatus(selectedBing) }}</p>
-          </template>
-        </Card>
+          </div>
+        </section>
       </template>
     </template>
 
     <template v-else-if="name === 'projects'">
-      <Card v-for="item in view.items || []" :key="item.id" :title="item.name" :description="host(item.url)" interactive @click="enter('project',item.id)" />
+      <section class="panel">
+        <div class="panel-head">
+          <h2>已接入项目</h2>
+          <span v-if="view.items" class="count">{{ view.items.length }} 个</span>
+        </div>
+        <div class="panel-body">
+          <div class="list-stack">
+            <button v-for="item in view.items || []" :key="item.id" type="button" class="list-row list-row--interactive" @click="enter('project', item.id)">
+              <div class="list-row-head">
+                <span class="list-row-title">{{ item.name }}</span>
+                <span class="muted mono">{{ host(item.url) }}</span>
+              </div>
+            </button>
+          </div>
+        </div>
+      </section>
     </template>
 
     <template v-else-if="name === 'project' && view.project">
-      <Card :title="view.project.name" :description="view.project.host" interactive @click="open(view.project.url)" />
-      <Card v-if="view.monitor" title="站点监控"><p v-for="check in view.monitor.checks" :key="check.url" class="aside">{{ statusOf(check) }} · {{ projectChecks(check) }}</p></Card>
-      <template v-if="view.github">
-        <Card title="GitHub 仓库" :description="view.github.repoUrl" interactive @click="open(view.github.repoUrl)" />
-        <Card v-if="view.github.latestRun" :title="'最近构建 · ' + runState(view.github.latestRun)" :description="view.github.latestRun.title" interactive @click="open(view.github.latestRun.url)" />
-        <Card v-else-if="view.github.workflowStatus === 'unavailable'" title="构建记录" description="暂时无法读取" />
-        <Card v-if="view.github.latestFailure" title="最近失败步骤" :description="view.github.latestFailure.step?.name || view.github.latestFailure.title" interactive @click="open(view.github.latestFailure.step?.url || view.github.latestFailure.url)" />
-        <Card v-if="view.github.release" :title="'最新版本 · ' + view.github.release.tag" :description="date(view.github.release.publishedAt)" interactive @click="open(view.github.release.url)" />
-      </template>
-      <Card title="DNSPod" interactive @click="enter(view.dns?.domain ? 'records' : 'dns', view.dns?.domain)">
-        <p v-for="record in view.dns?.records || []" :key="record.type + record.value" class="aside">{{ record.type }} · {{ record.value }} · TTL {{ record.ttl }}</p>
-        <p v-if="!view.dns?.records?.length" class="muted">{{ view.dns?.status === 'unavailable' ? '暂时无法读取' : '未找到关联记录' }}</p>
-      </Card>
-      <Card title="EdgeOne" :description="view.edge?.site ? view.edge.site.ZoneName + ' · ' + view.edge.enabled : view.edge?.status === 'unavailable' ? '暂时无法读取' : '未找到对应加速域名'" interactive @click="enter(view.edge?.site ? 'zone' : 'edge', view.edge?.site)" />
-      <Card v-if="view.project.analytics" title="流量与搜索" interactive @click="report(view.project.host)">
-        <p v-if="umami?.status === 'available' && umami.name === view.project.host" class="aside">Umami · 近 7 天浏览 {{ localized(umami.pageviews) }} · 访客 {{ localized(umami.visitors) }}</p>
-        <p v-for="item in bing?.sites?.filter(entry => entry.name === view.project.host && entry.periods) || []" :key="item.name" class="aside">Bing · 7 天点击 {{ localized(item.periods['7d'].clicks) }} · 展示 {{ localized(item.periods['7d'].impressions) }}</p>
-      </Card>
-      <Card v-if="view.project.id === 'blog'" title="博客运营" interactive @click="enter('blog')" />
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>{{ view.project.name }}</h2>
+            <p class="panel-sub mono">{{ view.project.host }}</p>
+          </div>
+          <Button label="访问站点 ↗" variant="outline" @click="open(view.project.url)" />
+        </div>
+        <div v-if="view.monitor" class="panel-body">
+          <div class="list-stack">
+            <div v-for="check in view.monitor.checks" :key="check.url" class="list-row">
+              <div class="list-row-head">
+                <span class="list-row-title">{{ check.name }}</span>
+                <span class="pill" :class="statusPill(check.status)">{{ statusOf(check) }}</span>
+              </div>
+              <span class="muted mono">{{ projectChecks(check) }}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="view.github" class="panel">
+        <div class="panel-head">
+          <h2>GitHub 构建与发布</h2>
+          <Button label="仓库 ↗" variant="outline" @click="open(view.github.repoUrl)" />
+        </div>
+        <div class="panel-body">
+          <div class="list-stack">
+            <button v-if="view.github.latestRun" type="button" class="list-row list-row--interactive" @click="open(view.github.latestRun.url)">
+              <div class="list-row-head">
+                <span class="list-row-title">最近构建</span>
+                <span class="pill" :class="runPill(view.github.latestRun)">{{ runState(view.github.latestRun) }}</span>
+              </div>
+              <span class="muted">{{ view.github.latestRun.title }}</span>
+            </button>
+            <div v-else-if="view.github.workflowStatus === 'unavailable'" class="list-row">
+              <span class="list-row-title">构建记录</span>
+              <span class="muted">暂时无法读取</span>
+            </div>
+            <button v-if="view.github.latestFailure" type="button" class="list-row list-row--interactive" @click="open(view.github.latestFailure.step?.url || view.github.latestFailure.url)">
+              <div class="list-row-head">
+                <span class="list-row-title">最近失败步骤</span>
+                <span class="pill pill-locked">失败</span>
+              </div>
+              <span class="muted">{{ view.github.latestFailure.step?.name || view.github.latestFailure.title }}</span>
+            </button>
+            <button v-if="view.github.release" type="button" class="list-row list-row--interactive" @click="open(view.github.release.url)">
+              <div class="list-row-head">
+                <span class="list-row-title">最新版本</span>
+                <span class="pill pill-active mono">{{ view.github.release.tag }}</span>
+              </div>
+              <span class="muted mono">{{ date(view.github.release.publishedAt) }}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>DNSPod</h2>
+          <Button label="管理解析 →" variant="outline" @click="enter(view.dns?.domain ? 'records' : 'dns', view.dns?.domain)" />
+        </div>
+        <div class="panel-body">
+          <div v-if="view.dns?.records?.length" class="kv-list">
+            <div v-for="record in view.dns.records" :key="record.type + record.value" class="kv-row">
+              <span class="pill pill-muted mono">{{ record.type }}</span>
+              <span class="kv-val mono">{{ record.value }} · TTL {{ record.ttl }}</span>
+            </div>
+          </div>
+          <p v-else class="muted">{{ view.dns?.status === 'unavailable' ? '暂时无法读取' : '未找到关联记录' }}</p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>EdgeOne</h2>
+          <Button label="管理站点 →" variant="outline" @click="enter(view.edge?.site ? 'zone' : 'edge', view.edge?.site)" />
+        </div>
+        <div class="panel-body">
+          <p class="aside">{{ view.edge?.site ? view.edge.site.ZoneName + ' · ' + view.edge.enabled : view.edge?.status === 'unavailable' ? '暂时无法读取' : '未找到对应加速域名' }}</p>
+        </div>
+      </section>
+
+      <section v-if="view.project.analytics" class="panel">
+        <div class="panel-head">
+          <h2>流量与搜索</h2>
+          <Button label="完整报表 →" variant="outline" @click="report(view.project.host)" />
+        </div>
+        <div class="panel-body">
+          <p v-if="umami?.status === 'available' && umami.name === view.project.host" class="aside">Umami · 近 7 天浏览 {{ localized(umami.pageviews) }} · 访客 {{ localized(umami.visitors) }}</p>
+          <p v-for="item in bing?.sites?.filter(entry => entry.name === view.project.host && entry.periods) || []" :key="item.name" class="aside">Bing · 7 天点击 {{ localized(item.periods['7d'].clicks) }} · 展示 {{ localized(item.periods['7d'].impressions) }}</p>
+        </div>
+      </section>
+
+      <section v-if="view.project.id === 'blog'" class="panel">
+        <div class="panel-head">
+          <h2>博客运营</h2>
+          <Button label="进入运营 →" variant="outline" @click="enter('blog')" />
+        </div>
+      </section>
     </template>
 
     <template v-else-if="name === 'blog'">
-      <Button label="打开发布编辑器 ↗" variant="outline" @click="open('https://blog.yaoxi.wiki/admin/')" />
+      <div class="row"><Button label="打开发布编辑器 ↗" variant="outline" @click="open('https://blog.yaoxi.wiki/admin/')" /></div>
       <template v-if="signedIn && view.posts">
-        <h2>仓库草稿</h2><Empty v-if="!view.posts.drafts?.length" :description="view.posts.status === 'available' ? '暂无已同步的仓库草稿' : '暂时无法读取草稿'" />
-        <Card v-for="item in view.posts.drafts || []" :key="item.slug" :title="item.title" interactive @click="open('https://blog.yaoxi.wiki/admin/')" />
-        <h2>最近发布</h2><Empty v-if="!view.posts.published?.length" description="暂无发布记录" />
-        <Card v-for="item in view.posts.published || []" :key="item.slug" :title="item.title" :description="date(item.published)" interactive @click="open('https://blog.yaoxi.wiki/posts/' + item.slug.split('/').map(encodeURIComponent).join('/') + '/')" />
-        <h2>待审评论与弹幕</h2><Empty v-if="!view.pending?.length" :description="view.pending ? '暂无待审条目' : '暂时无法读取队列'" />
-        <Card v-for="item in view.pending || []" :key="item.id" :title="item.author" :description="item.body">
-          <div class="row"><Button label="通过" @click="approve(item,'approve')" /><Button label="拒绝" variant="outline" @click="approve(item,'reject')" /></div>
-        </Card>
+        <section class="panel">
+          <div class="panel-head"><h2>仓库草稿</h2></div>
+          <div class="panel-body">
+            <div v-if="view.posts.drafts?.length" class="list-stack">
+              <button v-for="item in view.posts.drafts" :key="item.slug" type="button" class="list-row list-row--interactive" @click="open('https://blog.yaoxi.wiki/admin/')">
+                <span class="list-row-title">{{ item.title }}</span>
+              </button>
+            </div>
+            <Empty v-else :description="view.posts.status === 'available' ? '暂无已同步的仓库草稿' : '暂时无法读取草稿'" />
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><h2>最近发布</h2></div>
+          <div class="panel-body">
+            <div v-if="view.posts.published?.length" class="list-stack">
+              <button v-for="item in view.posts.published" :key="item.slug" type="button" class="list-row list-row--interactive"
+                @click="open('https://blog.yaoxi.wiki/posts/' + item.slug.split('/').map(encodeURIComponent).join('/') + '/')">
+                <div class="list-row-head">
+                  <span class="list-row-title">{{ item.title }}</span>
+                  <span class="muted mono">{{ date(item.published) }}</span>
+                </div>
+              </button>
+            </div>
+            <Empty v-else description="暂无发布记录" />
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>待审评论与弹幕</h2>
+            <span v-if="view.pending" class="count">{{ view.pending.length }} 条</span>
+          </div>
+          <div class="panel-body">
+            <div v-if="view.pending?.length" class="list-stack">
+              <div v-for="item in view.pending" :key="item.id" class="list-row">
+                <div class="list-row-head"><span class="list-row-title">{{ item.author }}</span></div>
+                <p class="aside">{{ item.body }}</p>
+                <div class="row">
+                  <Button label="通过" @click="approve(item,'approve')" />
+                  <Button label="拒绝" variant="outline" @click="approve(item,'reject')" />
+                </div>
+              </div>
+            </div>
+            <Empty v-else :description="view.pending ? '暂无待审条目' : '暂时无法读取队列'" />
+          </div>
+        </section>
       </template>
     </template>
 
     <template v-else-if="name === 'dns' || name === 'edge'">
-      <Button :label="name === 'dns' ? 'DNSPod 控制台 ↗' : 'EdgeOne 控制台 ↗'" variant="outline" @click="open(consoleUrls[name])" />
-      <Card v-for="item in view.items || []" :key="item.DomainId || item.ZoneId" :title="item.Name || item.ZoneName"
-        :description="item.Status || item.ActiveStatus" interactive @click="enter(name === 'dns' ? 'records' : 'zone',item)" />
+      <section class="panel">
+        <div class="panel-head">
+          <h2>{{ name === 'dns' ? 'DNSPod 域名列表' : 'EdgeOne 站点列表' }}</h2>
+          <Button :label="name === 'dns' ? '控制台 ↗' : '控制台 ↗'" variant="outline" @click="open(consoleUrls[name])" />
+        </div>
+        <div class="panel-body">
+          <div v-if="view.items?.length" class="list-stack">
+            <button v-for="item in view.items" :key="item.DomainId || item.ZoneId" type="button"
+              class="list-row list-row--interactive" @click="enter(name === 'dns' ? 'records' : 'zone', item)">
+              <div class="list-row-head">
+                <span class="list-row-title mono">{{ item.Name || item.ZoneName }}</span>
+                <span class="pill pill-muted">{{ item.Status || item.ActiveStatus }}</span>
+              </div>
+            </button>
+          </div>
+          <Empty v-else-if="view.items && !loading" description="暂无记录" />
+        </div>
+      </section>
     </template>
 
     <template v-else-if="signedIn && (name === 'records' || name === 'edgeRecords')">
-      <div class="row"><Button label="新增记录" @click="editRecord(null)" /><Button v-if="name === 'records'" label="查看可用线路" variant="outline" @click="possibleLines" /></div>
-      <Card v-for="item in view.items || []" :key="item.RecordId" class="tile"
-        :title="item.Name + ' · ' + item.Type"
-        :description="(item.Value || item.Content) + '\n' + (item.Line || item.Location || '') + ' · TTL ' + item.TTL + ' · ' + item.Status">
-        <div v-if="!item.DefaultNS" class="row"><Button label="编辑" variant="outline" @click="editRecord(item)" />
-          <Button :label="String(item.Status).toLowerCase() === 'disable' ? '启用' : '暂停'" variant="outline" @click="recordStatus(item)" /></div>
-      </Card>
+      <section class="panel">
+        <div class="panel-head">
+          <h2>解析记录</h2>
+          <div class="row">
+            <Button label="新增记录" @click="editRecord(null)" />
+            <Button v-if="name === 'records'" label="可用线路" variant="outline" @click="possibleLines" />
+          </div>
+        </div>
+        <div class="panel-body">
+          <div v-if="view.items?.length" class="list-stack">
+            <div v-for="item in view.items" :key="item.RecordId" class="list-row">
+              <div class="list-row-head">
+                <span class="list-row-title mono">{{ item.Name }} · {{ item.Type }}</span>
+                <span class="pill" :class="recordPill(item.Status)">{{ item.Status }}</span>
+              </div>
+              <span class="aside mono">{{ item.Value || item.Content }}</span>
+              <span class="muted mono">{{ (item.Line || item.Location || '') + ' · TTL ' + item.TTL }}</span>
+              <div v-if="!item.DefaultNS" class="row">
+                <Button label="编辑" variant="outline" @click="editRecord(item)" />
+                <Button :label="String(item.Status).toLowerCase() === 'disable' ? '启用' : '暂停'" variant="outline" @click="recordStatus(item)" />
+              </div>
+            </div>
+          </div>
+          <Empty v-else-if="view.items && !loading" description="暂无记录" />
+        </div>
+      </section>
     </template>
 
     <template v-else-if="signedIn && name === 'zone'">
-      <Card :title="current.item.ZoneName" :description="'接入方式 · ' + current.item.Type">
-        <div class="row"><Button label="清除 URL 缓存" @click="purgeDialog" />
-          <Button v-if="current.item.Type === 'full'" label="托管 DNS" variant="outline" @click="enter('edgeRecords',current.item)" /></div>
-      </Card>
-      <Tabs :model-value="zoneTab" :options="[{ label:'加速域名', value:'acceleration' },{ label:'近 6 天缓存任务', value:'history' }]" @update:model-value="changeZone" />
-      <Card v-for="(item,index) in view.items || []" :key="(item.DomainName || item.JobId) + index"
-        :title="item.DomainName || item.Target || item.JobId" :description="item.DomainStatus || item.Status" />
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="mono">{{ current.item.ZoneName }}</h2>
+            <p class="panel-sub">接入方式 · {{ current.item.Type }}</p>
+          </div>
+          <div class="row">
+            <Button label="清除 URL 缓存" @click="purgeDialog" />
+            <Button v-if="current.item.Type === 'full'" label="托管 DNS" variant="outline" @click="enter('edgeRecords',current.item)" />
+          </div>
+        </div>
+        <div class="panel-body">
+          <Tabs :model-value="zoneTab" :options="[{ label:'加速域名', value:'acceleration' },{ label:'近 6 天缓存任务', value:'history' }]" @update:model-value="changeZone" />
+          <div v-if="view.items?.length" class="list-stack">
+            <div v-for="(item,index) in view.items" :key="(item.DomainName || item.JobId) + index" class="list-row">
+              <div class="list-row-head">
+                <span class="list-row-title mono">{{ item.DomainName || item.Target || item.JobId }}</span>
+                <span class="pill pill-muted">{{ item.DomainStatus || item.Status }}</span>
+              </div>
+            </div>
+          </div>
+          <Empty v-else-if="view.items && !loading" description="暂无记录" />
+        </div>
+      </section>
     </template>
-    <Card v-if="privatePages.includes(name) && !signedIn"
-      title="登录后查看" description="前往账号统一中心" interactive @click="enter('account',null,true)" />
-    <Empty v-if="['dns','edge','records','edgeRecords','zone'].includes(name) && view.items && !view.items.length && !loading" description="暂无记录" />
+
+    <section v-if="privatePages.includes(name) && !signedIn" class="panel">
+      <div class="panel-head"><h2>登录后查看</h2></div>
+      <div class="panel-body">
+        <p class="muted">此页面需要连接统一账号中心凭据。</p>
+        <div class="row"><Button label="前往账号统一中心" @click="enter('account',null,true)" /></div>
+      </div>
+    </section>
+
     <Button v-if="view.more" label="加载更多" variant="outline" :loading="loading" @click="nextPage" />
   </main>
+
   <nav class="navigation" aria-label="底部导航">
     <Tabs :model-value="selected" :options="tabs" variant="pill" :appear="false" @update:model-value="enter($event,null,true)" />
   </nav>

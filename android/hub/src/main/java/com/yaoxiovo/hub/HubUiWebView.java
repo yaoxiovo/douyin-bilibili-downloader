@@ -26,7 +26,7 @@ final class HubUiWebView {
             throw new IllegalStateException("请更新 Android System WebView 后重试。");
         }
         WebView webView = new WebView(context);
-        webView.setBackgroundColor(0xfff8f0e1);
+        webView.setBackgroundColor(0xfff5f6f8);
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setAllowFileAccess(false);
