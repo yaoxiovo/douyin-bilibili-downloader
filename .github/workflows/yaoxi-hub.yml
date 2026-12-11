@@ -123,7 +123,7 @@ jobs:
 
   publish:
     name: Publish Hub tag and APK
-    if: github.ref == 'refs/heads/main' && needs.android.outputs.signed == 'true'
+    if: github.ref == 'refs/heads/main'
     needs: [api, android]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -136,13 +136,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - name: Download signed release APK
+        if: needs.android.outputs.signed == 'true'
+        uses: actions/download-artifact@v4
         with:
           name: yaoxi-hub-release-apk
+          path: output_apks
+      - name: Download debug APK
+        if: needs.android.outputs.signed != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: yaoxi-hub-apk
           path: output_apks
       - name: Publish version
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           HUB_VERSION: ${{ needs.android.outputs.version }}
-        run: bash scripts/ci/publish-hub.sh "$HUB_VERSION" output_apks/yaoxi-hub.apk
+          HUB_SIGNED: ${{ needs.android.outputs.signed }}
+        run: |
+          if [[ "$HUB_SIGNED" == "true" ]]; then
+            apk="output_apks/yaoxi-hub.apk"
+          else
+            apk="output_apks/yaoxi-hub-debug.apk"
+          fi
+          bash scripts/ci/publish-hub.sh "$HUB_VERSION" "$apk"

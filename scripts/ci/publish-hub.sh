@@ -25,8 +25,13 @@ if [[ -n "$release" ]]; then
   gh release upload "$tag" "$apk" --clobber
   gh release edit "$tag" --draft=false --prerelease --latest=false
 else
+  if [[ "${HUB_SIGNED:-}" == "true" ]]; then
+    notes="Android 正式签名 APK，包名 com.yaoxiovo.hub。若设备已安装旧版调试 APK，请先备份所需数据并卸载旧版。"
+  else
+    notes="Android 调试 APK（未配置正式签名），包名 com.yaoxiovo.hub。"
+  fi
   gh release create "$tag" "$apk" --target "$GITHUB_SHA" \
     --title "Yaoxi Hub $version" \
-    --notes "Android 正式签名 APK，包名 com.yaoxiovo.hub。若设备已安装旧版调试 APK，请先备份所需数据并卸载旧版。" \
+    --notes "$notes" \
     --prerelease --latest=false
 fi
