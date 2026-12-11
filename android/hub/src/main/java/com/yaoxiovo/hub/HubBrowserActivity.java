@@ -25,7 +25,6 @@ import android.widget.Toast;
 public final class HubBrowserActivity extends Activity {
     private static final int PAPER = 0xfff5f6f8;
     private static final int INK = 0xff172032;
-    private static final int ACCENT = 0xffa13b17;
     private static final String HISTORY = "browserHistory";
 
     private WebView webView;

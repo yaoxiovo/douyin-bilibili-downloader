@@ -478,7 +478,8 @@ window.addEventListener('hub-session-expired', async () => {
         </div>
         <div class="panel-body">
           <div v-if="view.items?.length" class="list-stack">
-            <div v-for="item in view.items" :key="item.title + item.time"
+            <component :is="item.url || item.projectId ? 'button' : 'div'" v-for="item in view.items" :key="item.title + item.time"
+              :type="item.url || item.projectId ? 'button' : undefined"
               class="log-item" :class="{ 'list-row--interactive': Boolean(item.url || item.projectId) }"
               @click="item.url ? open(item.url) : item.projectId && enter('project', item.projectId)">
               <div class="list-row-head">
@@ -486,7 +487,7 @@ window.addEventListener('hub-session-expired', async () => {
                 <span class="muted mono">{{ date(item.time) }}</span>
               </div>
               <p v-if="item.detail" class="muted">{{ item.detail }}</p>
-            </div>
+            </component>
           </div>
           <Empty v-else-if="view.items" description="暂无站点、构建或云操作提醒" />
         </div>
@@ -580,7 +581,7 @@ window.addEventListener('hub-session-expired', async () => {
             </span>
           </div>
           <div v-if="umami.status === 'available'" class="panel-body">
-            <div class="kpi-grid">
+            <div class="kpi-grid kpi-grid--3">
               <div class="kpi kpi--static"><span class="kpi-label">页面浏览</span><strong>{{ localized(umami.pageviews) }}</strong></div>
               <div class="kpi kpi--static"><span class="kpi-label">访客</span><strong>{{ localized(umami.visitors) }}</strong></div>
               <div class="kpi kpi--static"><span class="kpi-label">会话</span><strong>{{ localized(umami.visits) }}</strong></div>
@@ -615,7 +616,7 @@ window.addEventListener('hub-session-expired', async () => {
               <Select v-model="period" :options="[{label:'7 天',value:'7d'},{label:'28 天',value:'28d'}]" />
             </div>
             <template v-if="bingStats">
-              <div class="kpi-grid">
+              <div class="kpi-grid kpi-grid--3">
                 <div class="kpi kpi--static"><span class="kpi-label">点击</span><strong>{{ localized(bingStats.clicks) }}</strong></div>
                 <div class="kpi kpi--static"><span class="kpi-label">展示</span><strong>{{ localized(bingStats.impressions) }}</strong></div>
                 <div class="kpi kpi--static"><span class="kpi-label">点击率</span><strong>{{ bingStats.ctr == null ? '—' : bingStats.ctr.toFixed(2) + '%' }}</strong></div>
@@ -816,7 +817,7 @@ window.addEventListener('hub-session-expired', async () => {
       <section class="panel">
         <div class="panel-head">
           <h2>{{ name === 'dns' ? 'DNSPod 域名列表' : 'EdgeOne 站点列表' }}</h2>
-          <Button :label="name === 'dns' ? '控制台 ↗' : '控制台 ↗'" variant="outline" @click="open(consoleUrls[name])" />
+          <Button label="控制台 ↗" variant="outline" @click="open(consoleUrls[name])" />
         </div>
         <div class="panel-body">
           <div v-if="view.items?.length" class="list-stack">
